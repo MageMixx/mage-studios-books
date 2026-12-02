@@ -1,0 +1,522 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mage Studios</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<style>
+:root{--bg:#f5f6f8;--card:#fff;--ink:#161a22;--mute:#667085;--line:#e4e7ec;--accent:#161a22;--green:#087443;--amber:#b54708;--red:#b42318;--r:12px}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1115;--card:#171a21;--ink:#eef0f4;--mute:#98a2b3;--line:#2a2f3a;--accent:#eef0f4;--green:#4ade80;--amber:#fbbf24;--red:#f87171}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+header{padding:16px 16px 0;max-width:1100px;margin:0 auto}
+h1{margin:0 0 2px;font-size:20px}
+.sub{color:var(--mute);font-size:13px;margin:0 0 12px}
+nav{display:flex;gap:6px;overflow-x:auto;padding-bottom:4px}
+nav button{white-space:nowrap;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:8px 14px;border-radius:999px;cursor:pointer;font:inherit}
+nav button.on{background:var(--accent);color:var(--bg);border-color:var(--accent)}
+main{max-width:1100px;margin:0 auto;padding:12px 16px 60px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:16px;margin-bottom:14px}
+.card h2{margin:0 0 12px;font-size:16px}
+.grid{display:grid;gap:12px}
+.stats{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:14px}
+.stat .l{color:var(--mute);font-size:12px;text-transform:uppercase;letter-spacing:.04em}
+.stat .v{font-size:20px;font-weight:650;margin-top:4px;word-break:break-word}
+.form{grid-template-columns:repeat(auto-fit,minmax(170px,1fr));align-items:end}
+label{display:block;font-size:12px;color:var(--mute);margin-bottom:4px}
+input,select,textarea{width:100%;padding:9px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font:inherit}
+textarea{min-height:70px;resize:vertical}
+button.btn{background:var(--accent);color:var(--bg);border:0;padding:10px 16px;border-radius:8px;cursor:pointer;font:inherit;font-weight:600}
+button.sm{padding:5px 9px;font-size:12px;border-radius:6px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer;margin:1px}
+button.sm.danger{color:var(--red)}
+button.ghost{background:transparent;color:var(--ink);border:1px solid var(--line)}
+.wrap{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{padding:9px 8px;text-align:left;border-bottom:1px solid var(--line);white-space:nowrap}
+th{color:var(--mute);font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.04em}
+td.n,th.n{text-align:right}
+.tag{padding:2px 8px;border-radius:999px;font-size:12px;font-weight:600;border:1px solid currentColor}
+.paid{color:var(--green)}.part{color:var(--amber)}.unpaid{color:var(--red)}
+.empty{color:var(--mute);padding:14px 0;text-align:center}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:end}
+.note{color:var(--mute);font-size:13px}
+dialog{border:1px solid var(--line);border-radius:var(--r);background:var(--card);color:var(--ink);padding:18px;width:min(380px,92vw)}
+dialog::backdrop{background:rgba(0,0,0,.45)}
+</style>
+</head>
+<body>
+<header>
+  <h1 id="appTitle">Mage Studios</h1>
+  <p class="sub">Sales, expenses, balances owed and PDF invoices. Data is stored in this browser only.</p>
+  <nav id="nav"></nav>
+</header>
+<main id="view"></main>
+
+<dialog id="payDlg">
+  <form method="dialog" id="payForm">
+    <h2 style="margin:0 0 4px;font-size:16px">Record payment</h2>
+    <p class="note" id="payInfo" style="margin:0 0 12px"></p>
+    <div class="grid">
+      <div><label>Amount</label><input type="number" step="0.01" min="0" id="payAmt" required></div>
+      <div><label>Date</label><input type="date" id="payDate" required></div>
+      <div><label>Method</label><select id="payMethod"><option>Mobile Money</option><option>Bank transfer</option><option>Cash</option><option>Other</option></select></div>
+    </div>
+    <div class="row" style="margin-top:14px;justify-content:flex-end">
+      <button type="button" class="btn ghost" onclick="payDlg.close()">Cancel</button>
+      <button class="btn" value="ok">Save payment</button>
+    </div>
+  </form>
+</dialog>
+
+<script>
+const KEY = 'studio_books_v1';
+const DEFAULTS = {
+  settings: {
+    currency: 'NGN', extraCur: '', brands: 'Major Mynor, Mage Mixx', business: 'Mage Studios', contact: '',
+    payInfo: '', terms: 'Final files are released once the balance is cleared.',
+    setAside: 15, prefix: 'INV'
+  },
+  sales: [], expenses: [], seq: 0
+};
+const CATS = ['Software / plugins','Samples / sounds','Internet / data','Electricity','Transport','Gear / equipment','Ads / marketing','Subscriptions','Collaborators / session fees','Other'];
+
+const CURRENCIES = [['NGN','Nigerian naira'],['GHS','Ghanaian cedi'],['USD','US dollar'],['GBP','British pound'],['EUR','Euro']];
+function migrate(d){
+  const c = (d.settings && d.settings.currency) || 'NGN';
+  d.sales.forEach(s=>{ s.cur = s.cur || c; });
+  d.expenses.forEach(e=>{ e.cur = e.cur || c; });
+  return d;
+}
+function curCodes(){
+  const extra = (S.settings.extraCur||'').split(',').map(x=>x.trim().toUpperCase()).filter(x=>/^[A-Z]{3}$/.test(x));
+  return [...new Set([...CURRENCIES.map(c=>c[0]), ...extra, S.settings.currency])];
+}
+const curName = c => (CURRENCIES.find(x=>x[0]===c)||[])[1] || '';
+function curOpts(sel){
+  return curCodes().map(c=>`<option value="${esc(c)}" ${c===sel?'selected':''}>${esc(c)}${curName(c)?' - '+esc(curName(c)):''}</option>`).join('');
+}
+let S = load();
+let tab = 'dashboard';
+let period = ym(new Date());
+let payFor = null;
+
+function load(){
+  try{
+    const r = JSON.parse(localStorage.getItem(KEY));
+    if(r) return migrate({...structuredClone(DEFAULTS), ...r, settings:{...DEFAULTS.settings, ...(r.settings||{})}});
+  }catch(e){}
+  return structuredClone(DEFAULTS);
+}
+function save(){
+  try{ localStorage.setItem(KEY, JSON.stringify(S)); }
+  catch(e){ alert('Could not save to this browser. Export a backup from Settings.'); }
+}
+const $ = s => document.querySelector(s);
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2,6);
+function today(){ const d=new Date(); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); }
+function ym(d){ return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0'); }
+const studio = () => (S.settings.business||'').trim() || 'Mage Studios';
+const roleOf = b => /mage\s*mixx/i.test(b) ? 'Mix engineer' : /major\s*mynor/i.test(b) ? 'Producer' : '';
+const brands = () => S.settings.brands.split(',').map(b=>b.trim()).filter(Boolean);
+const num = n => (Number(n)||0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+const money = (n, c) => (c || S.settings.currency) + ' ' + num(n);
+const paidOf = s => s.payments.reduce((a,p)=>a+Number(p.amount||0),0);
+const balOf = s => Math.max(0, Number(s.total) - paidOf(s));
+function status(s){ const b=balOf(s), p=paidOf(s); return b<=0.0001 ? ['Paid','paid'] : p>0 ? ['Part paid','part'] : ['Unpaid','unpaid']; }
+const inPeriod = d => period==='all' || (d||'').startsWith(period);
+
+/* ---------- navigation ---------- */
+const TABS = [['dashboard','Dashboard'],['sales','Sales & invoices'],['invoices','Invoices (PDF)'],['owed','Money owed'],['expenses','Expenses'],['settings','Settings']];
+function renderNav(){
+  $('#nav').innerHTML = TABS.map(([k,l])=>`<button class="${k===tab?'on':''}" onclick="go('${k}')">${l}</button>`).join('');
+}
+function go(t){ tab=t; render(); window.scrollTo(0,0); }
+function render(){
+  renderNav();
+  $('#appTitle').textContent = studio(); document.title = studio();
+  $('#view').innerHTML = ({dashboard:vDash,sales:vSales,invoices:vInvoices,owed:vOwed,expenses:vExp,settings:vSettings})[tab]();
+}
+
+/* ---------- dashboard ---------- */
+const allCurs = () => [...new Set([...curCodes(), ...S.sales.map(s=>s.cur), ...S.expenses.map(e=>e.cur)])];
+function vDash(){
+  const months = new Set([ym(new Date())]);
+  S.sales.forEach(s=>{months.add(s.date.slice(0,7)); s.payments.forEach(p=>months.add(p.date.slice(0,7)));});
+  S.expenses.forEach(e=>months.add(e.date.slice(0,7)));
+  const opts = [...months].sort().reverse().map(m=>`<option value="${m}" ${m===period?'selected':''}>${m}</option>`).join('');
+  const used = new Set();
+  S.sales.forEach(s=>{ if(inPeriod(s.date) || s.payments.some(p=>inPeriod(p.date)) || balOf(s)>0) used.add(s.cur); });
+  S.expenses.forEach(e=>{ if(inPeriod(e.date)) used.add(e.cur); });
+  let list = allCurs().filter(c=>used.has(c));
+  if(!list.length) list = [S.settings.currency];
+  return `
+  <div class="row" style="margin-bottom:4px">
+    <div><label>Period</label><select onchange="period=this.value;render()"><option value="all" ${period==='all'?'selected':''}>All time</option>${opts}</select></div>
+  </div>
+  ${list.map(c=>dashBlock(c)).join('')}
+  <p class="note">Each currency is reported separately. Amounts in different currencies are never added together.</p>`;
+}
+function dashBlock(c){
+  const sales = S.sales.filter(s=>s.cur===c);
+  const exps = S.expenses.filter(e=>e.cur===c);
+  const sum = (arr,f)=>arr.reduce((t,x)=>t+Number(f(x)),0);
+  const invoiced = sum(sales.filter(s=>inPeriod(s.date)), s=>s.total);
+  const received = sum(sales.flatMap(s=>s.payments).filter(p=>inPeriod(p.date)), p=>p.amount);
+  const exp = sum(exps.filter(e=>inPeriod(e.date)), e=>e.amount);
+  const owed = sum(sales, s=>balOf(s));
+  const profit = received - exp;
+  const aside = Math.max(0, received) * (Number(S.settings.setAside)||0)/100;
+
+  const names = [...new Set([...brands(), ...sales.map(s=>s.brand), ...exps.map(e=>e.brand).filter(Boolean)])];
+  const brandRows = names.map(b=>{
+    const inv = sum(sales.filter(s=>s.brand===b && inPeriod(s.date)), s=>s.total);
+    const rec = sum(sales.filter(s=>s.brand===b).flatMap(s=>s.payments).filter(p=>inPeriod(p.date)), p=>p.amount);
+    const ex = sum(exps.filter(e=>e.brand===b && inPeriod(e.date)), e=>e.amount);
+    return `<tr><td>${esc(b)}</td><td class="n">${num(inv)}</td><td class="n">${num(rec)}</td><td class="n">${num(ex)}</td><td class="n">${num(rec-ex)}</td></tr>`;
+  }).join('');
+  const shared = sum(exps.filter(e=>!e.brand && inPeriod(e.date)), e=>e.amount);
+
+  const cat = {};
+  exps.filter(e=>inPeriod(e.date)).forEach(e=>cat[e.category]=(cat[e.category]||0)+Number(e.amount));
+  const catRows = Object.entries(cat).sort((x,y)=>y[1]-x[1]).map(([k,v])=>`<tr><td>${esc(k)}</td><td class="n">${num(v)}</td></tr>`).join('');
+
+  return `
+  <h2 style="margin:20px 0 10px;font-size:17px">${esc(c)} <span class="note" style="font-weight:400">${esc(curName(c))}</span></h2>
+  <div class="grid stats" style="margin-bottom:14px">
+    <div class="stat"><div class="l">Invoiced (sales)</div><div class="v">${money(invoiced,c)}</div></div>
+    <div class="stat"><div class="l">Cash received</div><div class="v">${money(received,c)}</div></div>
+    <div class="stat"><div class="l">Expenses</div><div class="v">${money(exp,c)}</div></div>
+    <div class="stat"><div class="l">Profit (cash basis)</div><div class="v" style="color:var(${profit>=0?'--green':'--red'})">${money(profit,c)}</div></div>
+    <div class="stat"><div class="l">Still owed to you</div><div class="v">${money(owed,c)}</div></div>
+    <div class="stat"><div class="l">Set aside (${esc(S.settings.setAside)}%)</div><div class="v">${money(aside,c)}</div></div>
+  </div>
+  <div class="card"><h2>By brand (${esc(c)})</h2><div class="wrap"><table>
+    <tr><th>Brand</th><th class="n">Invoiced</th><th class="n">Received</th><th class="n">Expenses</th><th class="n">Profit</th></tr>
+    ${brandRows}
+    ${shared?`<tr><td>Shared / general expenses</td><td class="n">-</td><td class="n">-</td><td class="n">${num(shared)}</td><td class="n">${num(-shared)}</td></tr>`:''}
+  </table></div>
+  <p class="note" style="margin-bottom:0">Profit = cash received minus expenses in the period. "Still owed" covers all unpaid balances regardless of period.</p></div>
+  <div class="card"><h2>Expenses by category (${esc(c)})</h2>${catRows?`<div class="wrap"><table><tr><th>Category</th><th class="n">Total</th></tr>${catRows}</table></div>`:'<div class="empty">No expenses in this period.</div>'}</div>`;
+}
+
+/* ---------- sales ---------- */
+function vSales(){
+  const bo = brands().map(b=>`<option>${esc(b)}</option>`).join('');
+  const list = [...S.sales].sort((a,b)=>b.date.localeCompare(a.date)||b.invNo.localeCompare(a.invNo));
+  const rows = list.map(s=>{
+    const [st,cl]=status(s);
+    return `<tr>
+      <td>${esc(s.invNo)}</td><td>${esc(s.date)}</td><td>${esc(s.client)}</td><td>${esc(s.service)}</td><td>${esc(s.brand)}</td>
+      <td class="n">${money(s.total,s.cur)}</td><td class="n">${money(paidOf(s),s.cur)}</td><td class="n">${money(balOf(s),s.cur)}</td>
+      <td><span class="tag ${cl}">${st}</span></td>
+      <td>
+        <button class="sm" onclick="invoicePDF('${s.id}')">Invoice PDF</button>
+        ${balOf(s)>0?`<button class="sm" onclick="openPay('${s.id}')">Add payment</button>`:''}
+        <button class="sm danger" onclick="delSale('${s.id}')">Delete</button>
+      </td></tr>`;
+  }).join('');
+  return `
+  <div class="card"><h2>New sale</h2>
+    <form onsubmit="addSale(event)">
+      <div class="grid form">
+        <div><label>Date</label><input type="date" name="date" value="${today()}" required></div>
+        <div><label>Client name</label><input name="client" required></div>
+        <div><label>Client contact (optional)</label><input name="contact" placeholder="Phone / email"></div>
+        <div><label>Service / description</label><input name="service" value="Beat remake" required></div>
+        <div><label>Brand</label><select name="brand">${bo}</select></div>
+        <div><label>Currency</label><select name="cur">${curOpts(S.settings.currency)}</select></div>
+        <div><label>Total price</label><input type="number" step="0.01" min="0" name="total" required></div>
+        <div><label>Advance received</label><input type="number" step="0.01" min="0" name="advance" value="0"></div>
+        <div><label>Payment method</label><select name="method"><option>Mobile Money</option><option>Bank transfer</option><option>Cash</option><option>Other</option></select></div>
+        <div><label>Balance due date</label><input type="date" name="due"></div>
+        <div style="grid-column:1/-1"><label>Notes (optional, printed on invoice)</label><input name="notes"></div>
+        <div><button class="btn">Save sale</button></div>
+      </div>
+    </form>
+  </div>
+  <div class="card"><h2>All sales</h2>
+    ${rows?`<div class="wrap"><table><tr><th>Invoice</th><th>Date</th><th>Client</th><th>Service</th><th>Brand</th><th class="n">Total</th><th class="n">Paid</th><th class="n">Balance</th><th>Status</th><th></th></tr>${rows}</table></div>`:'<div class="empty">No sales yet. Add your first one above.</div>'}
+  </div>`;
+}
+function addSale(e){
+  e.preventDefault();
+  const f = Object.fromEntries(new FormData(e.target));
+  const total = parseFloat(f.total)||0, adv = parseFloat(f.advance)||0;
+  if(total<=0){ alert('Enter a total price.'); return; }
+  if(adv>total){ alert('Advance cannot be more than the total.'); return; }
+  const yr = f.date.slice(0,4);
+  S.seq++;
+  const s = {
+    id: uid(), invNo: `${S.settings.prefix}-${yr}-${String(S.seq).padStart(3,'0')}`,
+    date: f.date, client: f.client.trim(), contact: f.contact.trim(), service: f.service.trim(),
+    brand: f.brand, cur: f.cur, total, due: f.due, notes: f.notes.trim(), payments: []
+  };
+  if(adv>0) s.payments.push({date:f.date, amount:adv, method:f.method, note:'Advance'});
+  S.sales.push(s); save(); render();
+  if(confirm(`Sale saved as ${s.invNo}. Download the invoice PDF now?`)) invoicePDF(s.id);
+}
+function delSale(id){
+  const s=S.sales.find(x=>x.id===id);
+  if(s && confirm(`Delete ${s.invNo} for ${s.client}? This cannot be undone.`)){
+    S.sales=S.sales.filter(x=>x.id!==id); save(); render();
+  }
+}
+
+/* ---------- invoices tab ---------- */
+function vInvoices(){
+  const list=[...S.sales].sort((a,b)=>b.date.localeCompare(a.date)||b.invNo.localeCompare(a.invNo));
+  const rows=list.map(s=>{
+    const [st,cl]=status(s);
+    return `<tr><td>${esc(s.invNo)}</td><td>${esc(s.date)}</td><td>${esc(s.client)}</td><td>${esc(s.brand)}</td>
+    <td class="n">${money(s.total,s.cur)}</td><td class="n">${money(balOf(s),s.cur)}</td><td><span class="tag ${cl}">${st}</span></td>
+    <td><button class="sm" onclick="invoicePDF('${s.id}')">Download PDF</button><button class="sm" onclick="invoicePDF('${s.id}',true)">Preview</button></td></tr>`;
+  }).join('');
+  return `<div class="card"><h2>Invoices</h2>
+  <p class="note">Every sale automatically gets an invoice. Download it as a PDF, or preview it first. The PDF always shows the latest payments and balance, so download a fresh copy after recording a payment.</p>
+  <div style="margin-bottom:12px"><button class="btn" onclick="go('sales')">+ Create new invoice (add a sale)</button></div>
+  ${rows?`<div class="wrap"><table><tr><th>Invoice</th><th>Date</th><th>Client</th><th>Brand</th><th class="n">Total</th><th class="n">Balance</th><th>Status</th><th></th></tr>${rows}</table></div>`:'<div class="empty">No invoices yet. Add a sale to create your first one.</div>'}
+  </div>`;
+}
+
+/* ---------- payments ---------- */
+function openPay(id){
+  const s=S.sales.find(x=>x.id===id); if(!s) return;
+  payFor=id;
+  $('#payInfo').textContent = `${s.invNo} · ${s.client} · balance ${money(balOf(s),s.cur)}`;
+  $('#payAmt').value = balOf(s).toFixed(2);
+  $('#payAmt').max = balOf(s).toFixed(2);
+  $('#payDate').value = today();
+  $('#payDlg').showModal();
+}
+$('#payForm').addEventListener('submit', e=>{
+  if(e.submitter?.value!=='ok') return;
+  const s=S.sales.find(x=>x.id===payFor); if(!s) return;
+  const amt=parseFloat($('#payAmt').value)||0;
+  if(amt<=0) return;
+  s.payments.push({date:$('#payDate').value, amount:Math.min(amt,balOf(s)), method:$('#payMethod').value, note:''});
+  save(); render();
+});
+
+/* ---------- money owed ---------- */
+function vOwed(){
+  const list = S.sales.filter(s=>balOf(s)>0).sort((a,b)=>(a.due||'9999').localeCompare(b.due||'9999'));
+  const owedBy = {};
+  list.forEach(s=>{ owedBy[s.cur]=(owedBy[s.cur]||0)+balOf(s); });
+  const total = Object.entries(owedBy).map(([c,v])=>money(v,c)).join('<br>') || money(0);
+  const t = today();
+  const rows = list.map(s=>{
+    const late = s.due && s.due < t;
+    return `<tr><td>${esc(s.client)}</td><td>${esc(s.invNo)}</td><td>${esc(s.service)}</td><td>${esc(s.due||'-')}${late?' <span class="tag unpaid">Overdue</span>':''}</td>
+    <td class="n">${money(s.total,s.cur)}</td><td class="n">${money(paidOf(s),s.cur)}</td><td class="n"><b>${money(balOf(s),s.cur)}</b></td>
+    <td><button class="sm" onclick="openPay('${s.id}')">Add payment</button><button class="sm" onclick="invoicePDF('${s.id}')">Invoice PDF</button></td></tr>`;
+  }).join('');
+  return `<div class="grid stats" style="margin-bottom:14px"><div class="stat"><div class="l">Total owed to you</div><div class="v">${total}</div></div><div class="stat"><div class="l">Open invoices</div><div class="v">${list.length}</div></div></div>
+  <div class="card"><h2>Unpaid balances</h2>${rows?`<div class="wrap"><table><tr><th>Client</th><th>Invoice</th><th>Service</th><th>Due</th><th class="n">Total</th><th class="n">Paid</th><th class="n">Balance</th><th></th></tr>${rows}</table></div>`:'<div class="empty">Nothing owed. Every invoice is cleared.</div>'}</div>`;
+}
+
+/* ---------- expenses ---------- */
+function vExp(){
+  const bo = `<option value="">Shared / general</option>` + brands().map(b=>`<option>${esc(b)}</option>`).join('');
+  const co = CATS.map(c=>`<option>${esc(c)}</option>`).join('');
+  const list=[...S.expenses].sort((a,b)=>b.date.localeCompare(a.date));
+  const rows=list.map(e=>`<tr><td>${esc(e.date)}</td><td>${esc(e.desc)}</td><td>${esc(e.category)}</td><td>${esc(e.brand||'Shared')}</td><td class="n">${money(e.amount,e.cur)}</td><td><button class="sm danger" onclick="delExp('${e.id}')">Delete</button></td></tr>`).join('');
+  return `<div class="card"><h2>Add expense</h2>
+  <form onsubmit="addExp(event)"><div class="grid form">
+    <div><label>Date</label><input type="date" name="date" value="${today()}" required></div>
+    <div><label>What was it for?</label><input name="desc" required></div>
+    <div><label>Category</label><select name="category">${co}</select></div>
+    <div><label>Brand</label><select name="brand">${bo}</select></div>
+    <div><label>Currency</label><select name="cur">${curOpts(S.settings.currency)}</select></div>
+    <div><label>Amount</label><input type="number" step="0.01" min="0" name="amount" required></div>
+    <div><button class="btn">Save expense</button></div>
+  </div></form></div>
+  <div class="card"><h2>All expenses</h2>${rows?`<div class="wrap"><table><tr><th>Date</th><th>Description</th><th>Category</th><th>Brand</th><th class="n">Amount</th><th></th></tr>${rows}</table></div>`:'<div class="empty">No expenses logged yet.</div>'}</div>`;
+}
+function addExp(e){
+  e.preventDefault();
+  const f=Object.fromEntries(new FormData(e.target));
+  const amount=parseFloat(f.amount)||0; if(amount<=0) return;
+  S.expenses.push({id:uid(),date:f.date,desc:f.desc.trim(),category:f.category,brand:f.brand,cur:f.cur,amount});
+  save(); render();
+}
+function delExp(id){ if(confirm('Delete this expense?')){ S.expenses=S.expenses.filter(x=>x.id!==id); save(); render(); } }
+
+/* ---------- settings ---------- */
+function vSettings(){
+  const s=S.settings;
+  return `<div class="card"><h2>Business details (appear on invoices)</h2>
+  <form onsubmit="saveSettings(event)"><div class="grid form">
+    <div><label>Default currency</label><select name="currency">${curOpts(s.currency)}</select></div>
+    <div><label>Extra currencies (3-letter codes, comma separated, e.g. CAD, ZAR, KES)</label><input name="extraCur" value="${esc(s.extraCur)}"></div>
+    <div><label>Your brands (comma separated)</label><input name="brands" value="${esc(s.brands)}" required></div>
+    <div><label>Studio name (main heading and invoice heading)</label><input name="business" value="${esc(s.business)}"></div>
+    <div><label>Invoice prefix</label><input name="prefix" value="${esc(s.prefix)}" required></div>
+    <div><label>Set aside for tax and savings (%)</label><input type="number" min="0" max="100" name="setAside" value="${esc(s.setAside)}"></div>
+    <div style="grid-column:1/-1"><label>Contact lines on invoice (phone, email, Instagram)</label><textarea name="contact">${esc(s.contact)}</textarea></div>
+    <div style="grid-column:1/-1"><label>Payment details (MoMo number and name, bank, account)</label><textarea name="payInfo">${esc(s.payInfo)}</textarea></div>
+    <div style="grid-column:1/-1"><label>Terms (printed at the bottom)</label><textarea name="terms">${esc(s.terms)}</textarea></div>
+    <div><button class="btn">Save settings</button></div>
+  </div></form></div>
+  <div class="card"><h2>Backup and export</h2>
+    <p class="note">Your data lives in this browser on this device. Clearing browser data erases it, so export a backup regularly.</p>
+    <div class="row">
+      <button class="btn" onclick="exportJSON()">Download backup (.json)</button>
+      <button class="btn ghost" onclick="exportCSV('sales')">Sales (.csv)</button>
+      <button class="btn ghost" onclick="exportCSV('expenses')">Expenses (.csv)</button>
+      <label class="btn ghost" style="margin:0;cursor:pointer">Restore backup<input type="file" accept=".json" hidden onchange="importJSON(this)"></label>
+    </div>
+  </div>
+  <div class="card"><h2>Danger zone</h2><button class="btn ghost" style="color:var(--red)" onclick="resetAll()">Erase all data</button></div>`;
+}
+function saveSettings(e){
+  e.preventDefault();
+  const f=Object.fromEntries(new FormData(e.target));
+  S.settings={...S.settings,...f,currency:f.currency.trim().toUpperCase(),extraCur:(f.extraCur||'').toUpperCase(),setAside:Number(f.setAside)||0};
+  save(); render(); alert('Settings saved.');
+}
+function download(name, text, type){
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([text],{type}));
+  a.download=name; document.body.appendChild(a); a.click(); a.remove();
+}
+function exportJSON(){ download(`studio-books-backup-${today()}.json`, JSON.stringify(S,null,2), 'application/json'); }
+function csvCell(v){ v=String(v??''); return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v; }
+function exportCSV(kind){
+  let rows;
+  if(kind==='sales'){
+    rows=[['Invoice','Date','Client','Service','Brand','Currency','Total','Paid','Balance','Due date']];
+    S.sales.forEach(s=>rows.push([s.invNo,s.date,s.client,s.service,s.brand,s.cur,s.total,paidOf(s),balOf(s),s.due]));
+  } else {
+    rows=[['Date','Description','Category','Brand','Currency','Amount']];
+    S.expenses.forEach(x=>rows.push([x.date,x.desc,x.category,x.brand||'Shared',x.cur,x.amount]));
+  }
+  download(`${kind}-${today()}.csv`, rows.map(r=>r.map(csvCell).join(',')).join('\n'), 'text/csv');
+}
+function importJSON(inp){
+  const f=inp.files[0]; if(!f) return;
+  const r=new FileReader();
+  r.onload=()=>{
+    try{
+      const d=JSON.parse(r.result);
+      if(!Array.isArray(d.sales)||!Array.isArray(d.expenses)) throw 0;
+      if(!confirm('Replace everything currently in this browser with the backup?')) return;
+      S=migrate({...structuredClone(DEFAULTS),...d,settings:{...DEFAULTS.settings,...(d.settings||{})}});
+      save(); render();
+    }catch(e){ alert('That file is not a valid backup.'); }
+  };
+  r.readAsText(f);
+}
+function resetAll(){
+  if(confirm('Erase ALL sales, expenses and settings from this browser?') && confirm('Really erase everything? Export a backup first if unsure.')){
+    S=structuredClone(DEFAULTS); save(); render();
+  }
+}
+
+/* ---------- PDF invoice ---------- */
+function invoicePDF(id, preview){
+  const s=S.sales.find(x=>x.id===id); if(!s) return;
+  if(!window.jspdf){ alert('The PDF library did not load. Check your internet connection and reload the page.'); return; }
+  const {jsPDF}=window.jspdf, d=new jsPDF({unit:'mm',format:'a4'});
+  const W=210, M=18, R=W-M, set=S.settings;
+  const dark=[22,26,34], grey=[102,112,133], line=[228,231,236];
+  const m = n => s.cur+' '+num(n);
+  const [st]=status(s);
+  const stColor = st==='Paid'?[8,116,67]:st==='Part paid'?[181,71,8]:[180,35,24];
+
+  d.setFillColor(...dark); d.rect(0,0,W,10,'F');
+
+  let y=26;
+  d.setFont('helvetica','bold'); d.setFontSize(22); d.setTextColor(...dark);
+  d.text(studio(), M, y);
+  d.setFontSize(20); d.text('INVOICE', R, y, {align:'right'});
+  y+=6;
+  d.setFont('helvetica','bold'); d.setFontSize(10); d.setTextColor(...dark);
+  const role = roleOf(s.brand);
+  d.text(role ? `${s.brand}  |  ${role}` : s.brand, M, y);
+  d.setFont('helvetica','normal'); d.setFontSize(9); d.setTextColor(...grey);
+  d.text(s.invNo, R, y, {align:'right'});
+  y+=5;
+  (set.contact||'').split('\n').filter(Boolean).forEach(l=>{ d.text(l, M, y); y+=4.5; });
+
+  // status stamp + dates
+  let ry=y>44?y:44;
+  d.setFont('helvetica','bold'); d.setFontSize(11); d.setTextColor(...stColor);
+  d.text(st.toUpperCase(), R, 38, {align:'right'});
+
+  y=Math.max(y,50)+4;
+  d.setDrawColor(...line); d.line(M,y,R,y); y+=8;
+
+  d.setFont('helvetica','bold'); d.setFontSize(8); d.setTextColor(...grey);
+  d.text('BILLED TO', M, y); d.text('INVOICE DATE', 120, y); d.text('BALANCE DUE BY', 120, y+13);
+  d.setFont('helvetica','normal'); d.setFontSize(11); d.setTextColor(...dark);
+  d.text(s.client, M, y+6);
+  d.text(s.date, 120, y+6);
+  d.text(s.due||'On delivery', 120, y+19);
+  if(s.contact){ d.setFontSize(9); d.setTextColor(...grey); d.text(s.contact, M, y+11); }
+  y+=30;
+
+  // table
+  d.setFillColor(245,246,248); d.rect(M,y,R-M,9,'F');
+  d.setFont('helvetica','bold'); d.setFontSize(9); d.setTextColor(...grey);
+  d.text('DESCRIPTION', M+3, y+6); d.text('AMOUNT', R-3, y+6, {align:'right'});
+  y+=15;
+  d.setFont('helvetica','normal'); d.setFontSize(11); d.setTextColor(...dark);
+  const desc=d.splitTextToSize(s.service, 120);
+  d.text(desc, M+3, y);
+  d.text(m(s.total), R-3, y, {align:'right'});
+  y+=desc.length*5+3;
+  if(s.notes){
+    d.setFontSize(9); d.setTextColor(...grey);
+    const nl=d.splitTextToSize(s.notes, 120); d.text(nl, M+3, y); y+=nl.length*4.2+2;
+  }
+  d.setDrawColor(...line); d.line(M,y,R,y); y+=9;
+
+  // totals
+  const tl=(label,val,bold,color)=>{
+    d.setFont('helvetica',bold?'bold':'normal'); d.setFontSize(bold?13:11); d.setTextColor(...(color||dark));
+    d.text(label, 120, y); d.text(val, R-3, y, {align:'right'}); y+=bold?9:7;
+  };
+  tl('Total', m(s.total));
+  tl('Paid to date', m(paidOf(s)));
+  d.setDrawColor(...dark); d.line(120,y-3,R,y-3); y+=3;
+  tl('Balance due', m(balOf(s)), true, balOf(s)>0?[180,35,24]:[8,116,67]);
+
+  // payments
+  if(s.payments.length){
+    y+=4;
+    d.setFont('helvetica','bold'); d.setFontSize(8); d.setTextColor(...grey); d.text('PAYMENTS RECEIVED', M, y); y+=6;
+    d.setFont('helvetica','normal'); d.setFontSize(10); d.setTextColor(...dark);
+    s.payments.forEach(p=>{
+      d.text(p.date, M, y);
+      d.text(p.method + (p.note?` (${p.note})`:''), M+32, y);
+      d.text(m(p.amount), M+110, y, {align:'right'});
+      y+=6;
+    });
+  }
+
+  // payment details
+  if(balOf(s)>0 && set.payInfo){
+    y+=6;
+    d.setFont('helvetica','bold'); d.setFontSize(8); d.setTextColor(...grey); d.text('HOW TO PAY', M, y); y+=6;
+    d.setFont('helvetica','normal'); d.setFontSize(10); d.setTextColor(...dark);
+    set.payInfo.split('\n').filter(Boolean).forEach(l=>{ d.text(l, M, y); y+=5; });
+  }
+
+  // footer
+  d.setDrawColor(...line); d.line(M,268,R,268);
+  d.setFontSize(9); d.setTextColor(...grey); d.setFont('helvetica','normal');
+  if(set.terms){ d.text(d.splitTextToSize(set.terms, R-M), M, 274); }
+  d.setFont('helvetica','bold'); d.setTextColor(...dark);
+  d.text('Thank you for your business.', M, 287);
+
+  const safe = s.client.replace(/[^a-z0-9]+/gi,'-').replace(/^-|-$/g,'');
+  if(preview){ window.open(d.output('bloburl'),'_blank'); } else { d.save(`${s.invNo}-${safe}.pdf`); }
+}
+
+render();
+</script>
+</body>
+</html>
