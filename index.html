@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Mage Studios</title>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" onerror="this.onerror=null;var x=document.createElement('script');x.src='https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js';document.head.appendChild(x);"></script>
 <style>
 :root{--bg:#f5f6f8;--card:#fff;--ink:#161a22;--mute:#667085;--line:#e4e7ec;--accent:#161a22;--green:#087443;--amber:#b54708;--red:#b42318;--r:12px}
 @media (prefers-color-scheme:dark){:root{--bg:#0f1115;--card:#171a21;--ink:#eef0f4;--mute:#98a2b3;--line:#2a2f3a;--accent:#eef0f4;--green:#4ade80;--amber:#fbbf24;--red:#f87171}}
@@ -66,6 +66,22 @@ dialog::backdrop{background:rgba(0,0,0,.45)}
     <div class="row" style="margin-top:14px;justify-content:flex-end">
       <button type="button" class="btn ghost" onclick="payDlg.close()">Cancel</button>
       <button class="btn" value="ok">Save payment</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="editDlg" style="width:min(560px,94vw)">
+  <form method="dialog" id="editForm">
+    <h2 style="margin:0 0 4px;font-size:16px">Edit invoice</h2>
+    <p class="note" id="editInfo" style="margin:0 0 12px"></p>
+    <div class="grid form" id="editFields"></div>
+    <h3 style="margin:16px 0 6px;font-size:14px">Payments received</h3>
+    <div id="editPays"></div>
+    <button type="button" class="sm" onclick="addPayRow()">+ Add payment</button>
+    <p class="note" id="editSummary" style="margin:12px 0 0"></p>
+    <div class="row" style="margin-top:14px;justify-content:flex-end">
+      <button type="button" class="btn ghost" onclick="editDlg.close()">Cancel</button>
+      <button class="btn" value="ok">Save changes</button>
     </div>
   </form>
 </dialog>
@@ -214,6 +230,8 @@ function vSales(){
       <td><span class="tag ${cl}">${st}</span></td>
       <td>
         <button class="sm" onclick="invoicePDF('${s.id}')">Invoice PDF</button>
+        <button class="sm" onclick="invoicePDF('${s.id}','share')">Share</button>
+        <button class="sm" onclick="openEdit('${s.id}')">Edit</button>
         ${balOf(s)>0?`<button class="sm" onclick="openPay('${s.id}')">Add payment</button>`:''}
         <button class="sm danger" onclick="delSale('${s.id}')">Delete</button>
       </td></tr>`;
@@ -257,6 +275,7 @@ function addSale(e){
   if(adv>0) s.payments.push({date:f.date, amount:adv, method:f.method, note:'Advance'});
   S.sales.push(s); save(); render();
   if(confirm(`Sale saved as ${s.invNo}. Download the invoice PDF now?`)) invoicePDF(s.id);
+  else go('invoices');
 }
 function delSale(id){
   const s=S.sales.find(x=>x.id===id);
@@ -272,14 +291,82 @@ function vInvoices(){
     const [st,cl]=status(s);
     return `<tr><td>${esc(s.invNo)}</td><td>${esc(s.date)}</td><td>${esc(s.client)}</td><td>${esc(s.brand)}</td>
     <td class="n">${money(s.total,s.cur)}</td><td class="n">${money(balOf(s),s.cur)}</td><td><span class="tag ${cl}">${st}</span></td>
-    <td><button class="sm" onclick="invoicePDF('${s.id}')">Download PDF</button><button class="sm" onclick="invoicePDF('${s.id}',true)">Preview</button></td></tr>`;
+    <td><button class="sm" onclick="invoicePDF('${s.id}')">Download PDF</button><button class="sm" onclick="invoicePDF('${s.id}','share')">Share</button><button class="sm" onclick="invoicePDF('${s.id}','preview')">Preview</button><button class="sm" onclick="openEdit('${s.id}')">Edit</button></td></tr>`;
   }).join('');
   return `<div class="card"><h2>Invoices</h2>
-  <p class="note">Every sale automatically gets an invoice. Download it as a PDF, or preview it first. The PDF always shows the latest payments and balance, so download a fresh copy after recording a payment.</p>
+  <p class="note">Every sale automatically gets an invoice. Tap Edit to change any detail or payment, even after it is paid. Download it as a PDF, tap Share to send it straight to WhatsApp, email or any app, or preview it first. The PDF always shows the latest payments and balance, so download a fresh copy after recording a payment.</p>
   <div style="margin-bottom:12px"><button class="btn" onclick="go('sales')">+ Create new invoice (add a sale)</button></div>
   ${rows?`<div class="wrap"><table><tr><th>Invoice</th><th>Date</th><th>Client</th><th>Brand</th><th class="n">Total</th><th class="n">Balance</th><th>Status</th><th></th></tr>${rows}</table></div>`:'<div class="empty">No invoices yet. Add a sale to create your first one.</div>'}
   </div>`;
 }
+
+/* ---------- edit invoice ---------- */
+let editFor=null, editPays=[];
+function openEdit(id){
+  const s=S.sales.find(x=>x.id===id); if(!s) return;
+  editFor=id;
+  editPays=s.payments.map(p=>({...p}));
+  $('#editInfo').textContent = `${s.invNo} · invoice number cannot be changed`;
+  const bo = brands().includes(s.brand) ? brands() : [...brands(), s.brand];
+  $('#editFields').innerHTML = `
+    <div><label>Date</label><input type="date" id="eDate" value="${esc(s.date)}" required></div>
+    <div><label>Client name</label><input id="eClient" value="${esc(s.client)}" required></div>
+    <div><label>Client contact</label><input id="eContact" value="${esc(s.contact||'')}"></div>
+    <div><label>Service / description</label><input id="eService" value="${esc(s.service)}" required></div>
+    <div><label>Brand</label><select id="eBrand">${bo.map(b=>`<option ${b===s.brand?'selected':''}>${esc(b)}</option>`).join('')}</select></div>
+    <div><label>Currency</label><select id="eCur">${curOpts(s.cur)}</select></div>
+    <div><label>Total price</label><input type="number" step="0.01" min="0" id="eTotal" value="${esc(s.total)}" required></div>
+    <div><label>Balance due date</label><input type="date" id="eDue" value="${esc(s.due||'')}"></div>
+    <div style="grid-column:1/-1"><label>Notes (printed on invoice)</label><input id="eNotes" value="${esc(s.notes||'')}"></div>`;
+  $('#eTotal').addEventListener('input', editSummary);
+  drawPayRows();
+  $('#editDlg').showModal();
+}
+function drawPayRows(){
+  const meth=['Mobile Money','Bank transfer','Cash','Other'];
+  $('#editPays').innerHTML = editPays.length ? editPays.map((p,i)=>`
+    <div class="row" style="margin-bottom:8px">
+      <div style="flex:1 1 120px"><label>Date</label><input type="date" value="${esc(p.date)}" onchange="editPays[${i}].date=this.value"></div>
+      <div style="flex:1 1 110px"><label>Amount</label><input type="number" step="0.01" min="0" value="${esc(p.amount)}" oninput="editPays[${i}].amount=parseFloat(this.value)||0;editSummary()"></div>
+      <div style="flex:1 1 130px"><label>Method</label><select onchange="editPays[${i}].method=this.value">${meth.map(m=>`<option ${m===p.method?'selected':''}>${m}</option>`).join('')}</select></div>
+      <button type="button" class="sm danger" onclick="editPays.splice(${i},1);drawPayRows()">Remove</button>
+    </div>`).join('') : '<p class="note">No payments recorded.</p>';
+  editSummary();
+}
+function addPayRow(){
+  const s=S.sales.find(x=>x.id===editFor); if(!s) return;
+  const paid=editPays.reduce((a,p)=>a+Number(p.amount||0),0);
+  const total=parseFloat($('#eTotal').value)||0;
+  editPays.push({date:today(), amount:Math.max(0,+(total-paid).toFixed(2)), method:'Mobile Money', note:''});
+  drawPayRows();
+}
+function editSummary(){
+  const total=parseFloat($('#eTotal')?.value)||0;
+  const paid=editPays.reduce((a,p)=>a+Number(p.amount||0),0);
+  const cur=$('#eCur')?.value||S.settings.currency;
+  const bal=total-paid;
+  $('#editSummary').innerHTML = bal<0
+    ? `<span style="color:var(--red)">Payments (${cur} ${num(paid)}) are more than the total (${cur} ${num(total)}). Fix this before saving.</span>`
+    : `Total ${cur} ${num(total)} · Paid ${cur} ${num(paid)} · Balance ${cur} ${num(bal)} · ${bal<=0.0001?'<b>Paid in full</b>':paid>0?'Part paid':'Unpaid'}`;
+}
+$('#editForm').addEventListener('submit', e=>{
+  if(e.submitter?.value!=='ok') return;
+  const s=S.sales.find(x=>x.id===editFor); if(!s) return;
+  const total=parseFloat($('#eTotal').value)||0;
+  const paid=editPays.reduce((a,p)=>a+Number(p.amount||0),0);
+  if(total<=0 || paid>total+0.0001 || !$('#eClient').value.trim() || !$('#eService').value.trim()){
+    e.preventDefault();
+    alert(total<=0 ? 'Enter a total price.' : paid>total+0.0001 ? 'Payments are more than the total.' : 'Client and service are required.');
+    return;
+  }
+  Object.assign(s,{
+    date:$('#eDate').value, client:$('#eClient').value.trim(), contact:$('#eContact').value.trim(),
+    service:$('#eService').value.trim(), brand:$('#eBrand').value, cur:$('#eCur').value,
+    total, due:$('#eDue').value, notes:$('#eNotes').value.trim(),
+    payments:editPays.filter(p=>Number(p.amount)>0).map(p=>({date:p.date||s.date, amount:Number(p.amount), method:p.method||'Other', note:p.note||''}))
+  });
+  save(); render();
+});
 
 /* ---------- payments ---------- */
 function openPay(id){
@@ -311,7 +398,7 @@ function vOwed(){
     const late = s.due && s.due < t;
     return `<tr><td>${esc(s.client)}</td><td>${esc(s.invNo)}</td><td>${esc(s.service)}</td><td>${esc(s.due||'-')}${late?' <span class="tag unpaid">Overdue</span>':''}</td>
     <td class="n">${money(s.total,s.cur)}</td><td class="n">${money(paidOf(s),s.cur)}</td><td class="n"><b>${money(balOf(s),s.cur)}</b></td>
-    <td><button class="sm" onclick="openPay('${s.id}')">Add payment</button><button class="sm" onclick="invoicePDF('${s.id}')">Invoice PDF</button></td></tr>`;
+    <td><button class="sm" onclick="openPay('${s.id}')">Add payment</button><button class="sm" onclick="invoicePDF('${s.id}')">Invoice PDF</button><button class="sm" onclick="invoicePDF('${s.id}','share')">Share</button></td></tr>`;
   }).join('');
   return `<div class="grid stats" style="margin-bottom:14px"><div class="stat"><div class="l">Total owed to you</div><div class="v">${total}</div></div><div class="stat"><div class="l">Open invoices</div><div class="v">${list.length}</div></div></div>
   <div class="card"><h2>Unpaid balances</h2>${rows?`<div class="wrap"><table><tr><th>Client</th><th>Invoice</th><th>Service</th><th>Due</th><th class="n">Total</th><th class="n">Paid</th><th class="n">Balance</th><th></th></tr>${rows}</table></div>`:'<div class="empty">Nothing owed. Every invoice is cleared.</div>'}</div>`;
@@ -416,7 +503,7 @@ function resetAll(){
 }
 
 /* ---------- PDF invoice ---------- */
-function invoicePDF(id, preview){
+function invoicePDF(id, mode){
   const s=S.sales.find(x=>x.id===id); if(!s) return;
   if(!window.jspdf){ alert('The PDF library did not load. Check your internet connection and reload the page.'); return; }
   const {jsPDF}=window.jspdf, d=new jsPDF({unit:'mm',format:'a4'});
@@ -513,7 +600,21 @@ function invoicePDF(id, preview){
   d.text('Thank you for your business.', M, 287);
 
   const safe = s.client.replace(/[^a-z0-9]+/gi,'-').replace(/^-|-$/g,'');
-  if(preview){ window.open(d.output('bloburl'),'_blank'); } else { d.save(`${s.invNo}-${safe}.pdf`); }
+  const fname = `${s.invNo}-${safe}.pdf`;
+  if(mode==='preview'){ window.open(d.output('bloburl'),'_blank'); return; }
+  if(mode==='share'){
+    const file = new File([d.output('blob')], fname, {type:'application/pdf'});
+    const bal = balOf(s);
+    const text = `Invoice ${s.invNo} from ${studio()}` + (bal>0 ? `. Balance due: ${s.cur} ${num(bal)}.` : '. Paid in full, thank you.');
+    if(navigator.canShare && navigator.canShare({files:[file]})){
+      navigator.share({files:[file], title:`Invoice ${s.invNo}`, text}).catch(err=>{ if(err && err.name!=='AbortError') alert('Sharing failed. The PDF will download instead.'), d.save(fname); });
+    } else {
+      d.save(fname);
+      alert('Your browser cannot open the share menu, so the PDF was downloaded instead. Attach it from your Downloads folder to WhatsApp, email or any app.');
+    }
+    return;
+  }
+  d.save(fname);
 }
 
 render();
